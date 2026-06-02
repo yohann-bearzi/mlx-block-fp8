@@ -1,9 +1,4 @@
-"""mlx_block_fp8: block FP8 (DeepSeek-V3 / MiMo) kernels for MLX.
-
-M1 (current): exposes only `identity` — a no-op kernel used to validate
-the extension mechanism end-to-end.
-"""
-from mlx_block_fp8._ext import identity  # noqa: F401
-
-__all__ = ["identity"]
+"""mlx_block_fp8: block FP8 (DeepSeek-V3 / MiMo) kernels for MLX."""
+from mlx_block_fp8._ext import identity, block_fp8_qmv_fast  # noqa: F401
+__all__ = ["identity", "block_fp8_qmv_fast"]
 __version__ = "0.0.1"
