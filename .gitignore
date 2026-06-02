@@ -1,0 +1,8 @@
+build/
+*.egg-info/
+__pycache__/
+*.pyc
+mlx_block_fp8/*.so
+mlx_block_fp8/*.dylib
+mlx_block_fp8/*.metallib
+build.log
