@@ -24,7 +24,7 @@ find_package(MLX CONFIG REQUIRED)
 
 # C++ ops library
 add_library(mlx_block_fp8_ops)
-target_sources(mlx_block_fp8_ops PUBLIC ${CMAKE_CURRENT_LIST_DIR}/src/identity.cpp ${CMAKE_CURRENT_LIST_DIR}/src/block_fp8_qmv.cpp)
+target_sources(mlx_block_fp8_ops PUBLIC ${CMAKE_CURRENT_LIST_DIR}/src/identity.cpp ${CMAKE_CURRENT_LIST_DIR}/src/block_fp8_qmv.cpp ${CMAKE_CURRENT_LIST_DIR}/src/block_fp8_qmm.cpp)
 target_include_directories(mlx_block_fp8_ops PUBLIC ${CMAKE_CURRENT_LIST_DIR}/src)
 target_link_libraries(mlx_block_fp8_ops PUBLIC mlx)
 
@@ -33,7 +33,7 @@ if(MLX_BUILD_METAL)
   mlx_build_metallib(
     TARGET mlx_block_fp8_metallib
     TITLE mlx_block_fp8
-    SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/identity.metal ${CMAKE_CURRENT_LIST_DIR}/src/block_fp8_qmv.metal
+    SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/identity.metal ${CMAKE_CURRENT_LIST_DIR}/src/block_fp8_qmv.metal ${CMAKE_CURRENT_LIST_DIR}/src/block_fp8_qmm.metal
     INCLUDE_DIRS ${PROJECT_SOURCE_DIR} ${MLX_INCLUDE_DIRS}
     OUTPUT_DIRECTORY ${CMAKE_LIBRARY_OUTPUT_DIRECTORY})
   add_dependencies(mlx_block_fp8_ops mlx_block_fp8_metallib)
