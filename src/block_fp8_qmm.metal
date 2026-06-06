@@ -1,7 +1,4 @@
-#include "mlx/backend/metal/kernels/utils.h"
-#include "mlx/backend/metal/kernels/steel/gemm/gemm.h"
-#include "mlx/backend/metal/kernels/quantized_utils.h"
-#include "mlx/backend/metal/kernels/fp_quantized.h"
+#include "block_fp8_kernels.h"
 
 // block_fp8_qmm_t<T, group_size, bits, aligned_N, batched>
 // Name format must match host dispatch (quantized.cpp:754):

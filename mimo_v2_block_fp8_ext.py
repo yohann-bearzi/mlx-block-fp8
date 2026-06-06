@@ -239,11 +239,9 @@ class ExtBlockFp8SwitchLinear(QuantizedSwitchLinear):
             if "bias" in self:
                 y = y + self["bias"]
             return y
-        # Decode (unsorted, M=1, top-k of E): tiny bandwidth-bound matmuls
-        # where the extension gather_qmv_fast offers ~no win over MLX's native
-        # gather_qmm fast path, and the lhs/rhs index contract differs from
-        # what SwitchGLU passes here (x is broadcast, not indexed). Fall through
-        # to the validated native path. (Revisit only if decode perf needs it.)
+        # Decode (unsorted): bandwidth-bound; MLX's generic gather_qmm handles
+        # the rank-varying SwitchGLU shapes (up/gate vs down) robustly and our
+        # kernel offers no throughput win here (M6: 30 tok/s with this native).
         return super().__call__(x, indices, sorted_indices=sorted_indices)
 
 

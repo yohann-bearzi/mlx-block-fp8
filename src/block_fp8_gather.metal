@@ -1,7 +1,4 @@
-#include "mlx/backend/metal/kernels/utils.h"
-#include "mlx/backend/metal/kernels/steel/gemm/gemm.h"
-#include "mlx/backend/metal/kernels/quantized_utils.h"
-#include "mlx/backend/metal/kernels/fp_quantized.h"
+#include "block_fp8_kernels.h"
 
 // block_fp8_gather_qmv_fast<T, group_size, bits>
 // Name format (fp_quantized.metal:171): block_fp8_gather_qmv_fast_{type}_gs_128_b_8
