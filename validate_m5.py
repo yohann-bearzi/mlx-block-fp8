@@ -21,8 +21,8 @@ import mlx_lm.utils as U
 
 GT_PATH = os.path.expanduser("~/projects/mlx-block-fp8/mimo_ground_truth_m4.npz")
 PROMPT_PATH = os.path.expanduser("~/projects/mlx-block-fp8/mimo_prompt.npz")
-CFG_PATH = os.path.expanduser("~/llm/MiMo-V2.5/config.json")
-WEIGHTS = os.path.expanduser("~/llm/MiMo-V2.5/mimo_v2.5_block_fp8.safetensors")
+CFG_PATH = "/Volumes/TB5/llm/MiMo-V2.5-MLX/config.json"
+WEIGHTS = "/Volumes/TB5/llm/MiMo-V2.5-MLX/mimo_v2.5_block_fp8.safetensors"
 
 GT_LAYERS = [0, 1, 2, 3, 4, 8, 16, 24, 32, 40]
 COS_GATE = 0.99999

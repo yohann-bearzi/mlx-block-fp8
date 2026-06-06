@@ -221,7 +221,7 @@ class ExtBlockFp8Linear(nn.QuantizedLinear):
 
 class ExtBlockFp8SwitchLinear(QuantizedSwitchLinear):
     """MoE block_fp8 switch linear backed by the extension.
-    sorted prefill -> block_fp8_gather_qmm_rhs; else -> gather_qmv_fast.
+    sorted prefill -> block_fp8_gather_qmm_rhs; decode -> native gather_qmm.
     All three SwitchGLU projections use transpose=True (matches
     QuantizedSwitchLinear.__call__)."""
 
@@ -231,19 +231,20 @@ class ExtBlockFp8SwitchLinear(QuantizedSwitchLinear):
         codes = self["weight"]
         scales = self["scales"]
         if sorted_indices:
-            # prefill: indices already globally sorted by _gather_sort upstream
+            # Prefill: indices globally sorted by _gather_sort upstream. This
+            # is the throughput-critical path -> use the extension's tiled
+            # sorted-gather kernel.
             y = _bfp8.block_fp8_gather_qmm_rhs(
                 x, codes, scales, indices, transpose=True)
-        else:
-            # decode: gather per-token expert. lhs_indices = identity over
-            # the routing dimension; rhs_indices = the expert ids.
-            n = indices.shape[-1] if indices.ndim else indices.size
-            lhs = mx.arange(indices.size, dtype=mx.uint32)
-            rhs = indices.flatten().astype(mx.uint32)
-            y = _bfp8.block_fp8_gather_qmv_fast(x, codes, scales, lhs, rhs)
-        if "bias" in self:
-            y = y + self["bias"]
-        return y
+            if "bias" in self:
+                y = y + self["bias"]
+            return y
+        # Decode (unsorted, M=1, top-k of E): tiny bandwidth-bound matmuls
+        # where the extension gather_qmv_fast offers ~no win over MLX's native
+        # gather_qmm fast path, and the lhs/rhs index contract differs from
+        # what SwitchGLU passes here (x is broadcast, not indexed). Fall through
+        # to the validated native path. (Revisit only if decode perf needs it.)
+        return super().__call__(x, indices, sorted_indices=sorted_indices)
 
 
 
