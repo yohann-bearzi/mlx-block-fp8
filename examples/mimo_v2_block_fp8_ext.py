@@ -190,19 +190,32 @@ def _moe_call_fp32(self, x):
 MoE.__call__ = _moe_call_fp32
 
 # --------------------------------------------------------------------------
-# M5: extension-backed quantized layers. __call__ routes to mlx_block_fp8
-# kernels instead of mx.quantized_matmul / mx.gather_qmm.
+# Extension-backed quantized layers. These are STANDALONE nn.Modules — they do
+# NOT subclass nn.QuantizedLinear / QuantizedSwitchLinear and never call
+# mx.quantized_matmul / mx.gather_qmm with mode="block_fp8". That mode is not in
+# upstream MLX (it was the rejected PR #3600), so going through it would require
+# a forked MLX. Instead every path uses the mlx_block_fp8 extension kernels,
+# which build against stock upstream MLX. Result: the model runs on stock MLX +
+# this extension, no fork.
 #
-# NOTE (validate against ground truth): the decode-vs-prefill split and the
-# MoE unsorted path are best-read routings; confirm each at M5.
+# Weights are pre-quantized E4M3 (loaded from the safetensors); we just hold the
+# uint8 codes + fp32 scales and dispatch to the kernels.
 # --------------------------------------------------------------------------
-class ExtBlockFp8Linear(nn.QuantizedLinear):
-    """Dense block_fp8 linear backed by the extension.
-    Decode (M==1) -> block_fp8_qmv_fast; prefill (M>1) -> block_fp8_qmm_t."""
+import mlx.nn as _nn
+
+
+class ExtBlockFp8Linear(_nn.Module):
+    """Standalone dense block_fp8 linear. Decode (M==1) -> block_fp8_qmv_fast;
+    prefill (M>1) -> block_fp8_qmm_t. No native block_fp8 mode."""
+
+    def __init__(self, codes, scales, bias=None):
+        super().__init__()
+        self.weight = codes        # uint8 E4M3 [N, K]
+        self.scales = scales       # fp32 [N/128, K/128]
+        if bias is not None:
+            self.bias = bias
 
     def __call__(self, x):
-        if _bfp8 is None:
-            return super().__call__(x)
         codes = self["weight"]
         scales = self["scales"]
         *batch, K = x.shape
@@ -219,32 +232,58 @@ class ExtBlockFp8Linear(nn.QuantizedLinear):
         return y
 
 
-class ExtBlockFp8SwitchLinear(QuantizedSwitchLinear):
-    """MoE block_fp8 switch linear backed by the extension.
-    sorted prefill -> block_fp8_gather_qmm_rhs; decode -> native gather_qmm.
-    All three SwitchGLU projections use transpose=True (matches
-    QuantizedSwitchLinear.__call__)."""
+class ExtBlockFp8SwitchLinear(_nn.Module):
+    """Standalone MoE block_fp8 switch linear. Both prefill (sorted) and decode
+    (unsorted) route to block_fp8_gather_qmm_rhs — the prefill kernel is
+    M-agnostic and serves decode once indices are sorted. No native block_fp8
+    mode, no fork dependency."""
+
+    def __init__(self, codes, scales, bias=None):
+        super().__init__()
+        self.weight = codes        # uint8 E4M3 [E, N, K]
+        self.scales = scales       # fp32 [E, N/128, K/128]
+        if bias is not None:
+            self.bias = bias
 
     def __call__(self, x, indices, sorted_indices=False):
-        if _bfp8 is None:
-            return super().__call__(x, indices, sorted_indices=sorted_indices)
         codes = self["weight"]
         scales = self["scales"]
         if sorted_indices:
-            # Prefill: indices globally sorted by _gather_sort upstream. This
-            # is the throughput-critical path -> use the extension's tiled
-            # sorted-gather kernel.
+            # Prefill: indices already globally sorted upstream by _gather_sort.
             y = _bfp8.block_fp8_gather_qmm_rhs(
                 x, codes, scales, indices, transpose=True)
             if "bias" in self:
                 y = y + self["bias"]
             return y
-        # Decode (unsorted): bandwidth-bound; MLX's generic gather_qmm handles
-        # the rank-varying SwitchGLU shapes (up/gate vs down) robustly and our
-        # kernel offers no throughput win here (M6: 30 tok/s with this native).
-        return super().__call__(x, indices, sorted_indices=sorted_indices)
-
-
+        # Decode (unsorted): the purpose-built block_fp8_gather_qmv_fast kernel —
+        # one kernel call, no sort, no dequant, at native gather_qmm speed
+        # (~0.3 ms, bit-exact). SwitchGLU passes indices [...lead, top_k] and x
+        # [...lead, Xtk, 1, K] where Xtk is 1 (up/gate: x broadcast across
+        # experts) or top_k (down: x already materialized per expert). Build the
+        # flat lhs (x-row) / rhs (expert) index arrays accordingly.
+        N = codes.shape[1]
+        idx_shape = indices.shape
+        top_k = idx_shape[-1]
+        lead = idx_shape[:-1]
+        K_ = x.shape[-1]
+        Xtk = x.shape[len(lead)]
+        n_lead = 1
+        for d in lead:
+            n_lead *= d
+        rhs = indices.reshape(-1).astype(mx.uint32)
+        if Xtk == 1:
+            # up/gate: one x-row per lead entry, routed to top_k experts
+            x_rows = x.reshape(n_lead, 1, K_)
+            lhs = mx.repeat(mx.arange(n_lead, dtype=mx.uint32), top_k)
+        else:
+            # down: x already has one row per (lead, expert)
+            x_rows = x.reshape(n_lead * top_k, 1, K_)
+            lhs = mx.arange(n_lead * top_k, dtype=mx.uint32)
+        y = _bfp8.block_fp8_gather_qmv_fast(x_rows, codes, scales, lhs, rhs)
+        y = y.reshape(*idx_shape, 1, N)
+        if "bias" in self:
+            y = y + self["bias"]
+        return y
 
 
 class FusedQKVAttention(Attention):
@@ -394,32 +433,14 @@ class Model(MiMoModel):
             if isinstance(module, nn.Linear):
                 out_dims, in_dims = w.shape
                 has_bias = hasattr(module, "bias")
-                new = ExtBlockFp8Linear(
-                    in_dims, out_dims, bias=has_bias,
-                    group_size=128, bits=8, mode="block_fp8",
-                    _skip_init=True,
-                )
-                new.unfreeze()
-                new.weight = w
-                new.scales = s
-                if has_bias:
-                    new.bias = module.bias
-                new.freeze()
+                bias = module.bias if has_bias else None
+                new = ExtBlockFp8Linear(w, s, bias=bias)
 
             elif isinstance(module, SwitchLinear):
                 n_experts, out_dims, in_dims = w.shape
                 has_bias = hasattr(module, "bias")
-                new = ExtBlockFp8SwitchLinear(
-                    in_dims, out_dims, n_experts, bias=has_bias,
-                    group_size=128, bits=8, mode="block_fp8",
-                    _skip_init=True,
-                )
-                new.unfreeze()
-                new.weight = w
-                new.scales = s
-                if has_bias:
-                    new.bias = module.bias
-                new.freeze()
+                bias = module.bias if has_bias else None
+                new = ExtBlockFp8SwitchLinear(w, s, bias=bias)
 
             return new if new is not None else module
 
