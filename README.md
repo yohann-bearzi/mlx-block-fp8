@@ -102,6 +102,8 @@ MLX’s fused attention kernel for MiMo’s asymmetric Q/V head dims (192/128).
 Without it, attention falls back to a slower compiled-graph path (~4% slower
 decode).
 
+The MiMo-V2.5 MLX weights (block_fp8) are on Hugging Face: [bearzi/MiMo-V2.5-MLX](https://huggingface.co/bearzi/MiMo-V2.5-MLX).
+
 ## License
 
 MIT.
