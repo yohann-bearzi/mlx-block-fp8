@@ -64,20 +64,26 @@ def main():
 
     captured = {}
     layers = m.model.layers
+
+    # MLX nn.Module dispatches __call__ via the CLASS, so reassigning an
+    # instance __call__ doesn't intercept. Wrap each target layer in a proxy
+    # object that delegates everything but taps the output.
+    class _Tap:
+        def __init__(self, inner, idx):
+            object.__setattr__(self, "_inner", inner)
+            object.__setattr__(self, "_idx", idx)
+        def __call__(self, *a, **k):
+            out = self._inner(*a, **k)
+            h = out[0] if isinstance(out, tuple) else out
+            captured[self._idx] = np.array(h.astype(mx.float32))
+            return out
+        def __getattr__(self, name):
+            return getattr(object.__getattribute__(self, "_inner"), name)
+
     for li in GT_LAYERS:
         if li >= len(layers):
             continue
-        layer = layers[li]
-        orig = layer.__call__
-
-        def make_hook(idx, origfn):
-            def hook(*a, **k):
-                out = origfn(*a, **k)
-                h = out[0] if isinstance(out, tuple) else out
-                captured[idx] = np.array(h.astype(mx.float32))
-                return out
-            return hook
-        layer.__call__ = make_hook(li, orig)
+        layers[li] = _Tap(layers[li], li)
 
     print("running prefill ...")
     c = m.make_cache()
